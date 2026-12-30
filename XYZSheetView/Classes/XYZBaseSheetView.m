@@ -149,6 +149,20 @@ inline CGFloat XYZSafeAreaBottomHeight(void) {
     _bgContentView = [[UIView alloc] init];
 
     self.autoAvoidKeyboard = YES;
+
+    // iOS 16.1~16.3: view 进入 window 之后才首次访问 keyboardLayoutGuide, guide 不会跟踪键盘。
+    // 所以用弹层自己的 guide(不用宿主的), 并在挂载之前就用约束把它拉进布局。
+    UIView *keyboardTracker = [[UIView alloc] init];
+    keyboardTracker.hidden = YES;
+    keyboardTracker.userInteractionEnabled = NO;
+    keyboardTracker.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:keyboardTracker];
+    [NSLayoutConstraint activateConstraints:@[
+        [keyboardTracker.topAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor],
+        [keyboardTracker.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [keyboardTracker.widthAnchor constraintEqualToConstant:0],
+        [keyboardTracker.heightAnchor constraintEqualToConstant:0],
+    ]];
 }
 
 /// 构建内容视图 (只构建一次, 再次show时复用)
@@ -228,8 +242,8 @@ inline CGFloat XYZSafeAreaBottomHeight(void) {
     _maxHeightConstraint.active = YES;
     _beforConst = [self.bgContentView.topAnchor constraintEqualToAnchor:self.bottomAnchor constant:0];
     _afterConst = [self.bgContentView.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:0];
-    // 键盘可见时让位给宿主的 keyboardLayoutGuide 约束。
-    _afterConst.priority = 999;
+    // 键盘可见时让位给 _keyboardConst; 必须低于系统连接 guide 的约束(999), 否则会反过来把 guide 拽回屏幕底部。
+    _afterConst.priority = 700;
 
     return YES;
 }
@@ -270,9 +284,9 @@ inline CGFloat XYZSafeAreaBottomHeight(void) {
     // 此时已继承宿主的 trait, 按 horizontalSizeClass 重新决定 maxWidth 是否生效
     [self p_syncWidthConstraints];
 
-    // 键盘位置交给宿主的 keyboardLayoutGuide, 系统随键盘动画自动布局。
+    // 键盘位置交给弹层自己的 keyboardLayoutGuide, 系统随键盘动画自动布局。
     _keyboardConst.active = NO;
-    _keyboardConst = [self.bgContentView.bottomAnchor constraintLessThanOrEqualToAnchor:view.keyboardLayoutGuide.topAnchor
+    _keyboardConst = [self.bgContentView.bottomAnchor constraintLessThanOrEqualToAnchor:self.keyboardLayoutGuide.topAnchor
                                                                               constant:self.avoidKeyboardOffsetY];
     [self p_syncKeyboardCompensation];
     
@@ -436,12 +450,12 @@ inline CGFloat XYZSafeAreaBottomHeight(void) {
     }
 }
 
-// 位置完全由宿主的 keyboardLayoutGuide 驱动, 不缓存键盘坐标、不做 transform, 也不需要键盘通知。
+// 位置完全由弹层自己的 keyboardLayoutGuide 驱动, 不缓存键盘坐标、不做 transform, 也不需要键盘通知。
 // guide 隐藏时顶部贴在安全区底(或宿主底), 用常量把容器补回宿主底边; 被键盘顶起时只保留 offset。
 - (void)p_syncKeyboardCompensation {
     UIView *host = self.superview;
     if (host == nil || _keyboardConst == nil) { return; }
-    CGRect guideFrame = host.keyboardLayoutGuide.layoutFrame;
+    CGRect guideFrame = self.keyboardLayoutGuide.layoutFrame;
     CGFloat hiddenTop = CGRectGetMaxY(host.bounds) - host.safeAreaInsets.bottom;
     BOOL docked = CGRectGetHeight(guideFrame) > 0 && CGRectGetMinY(guideFrame) < hiddenTop - 0.5;
     CGFloat constant = docked ? _avoidKeyboardOffsetY : host.safeAreaInsets.bottom;
